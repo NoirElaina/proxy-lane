@@ -1,0 +1,49 @@
+[package]
+name = "proxy-lane"
+version = "0.1.0"
+description = "Process-scoped proxy launcher for desktop apps and CLI tools"
+authors = ["Yileina"]
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "proxy_lane_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dirs = "6.0"
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", features = ["tls", "gzip"] }
+rusqlite = { version = "0.31", features = ["bundled", "backup"] }
+rust_decimal = "1.33"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.11", features = ["v4"] }
+sha2 = "0.10"
+prost = "0.14"
+zstd = "0.13"
+flate2 = "1"
+json5 = "0.4"
+thiserror = "2.0"
+log = "0.4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
