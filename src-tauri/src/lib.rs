@@ -72,6 +72,11 @@ fn detect_clash_port() -> Option<u16> {
 }
 
 #[tauri::command]
+fn get_clash_status() -> config::ClashStatus {
+    config::read_clash_status()
+}
+
+#[tauri::command]
 fn detect_executable(profile: AppProfile) -> Option<String> {
     redetect_executable(&profile)
 }
@@ -81,7 +86,19 @@ fn is_app_running(profile: AppProfile) -> Result<bool, String> {
     if !matches!(profile.kind, AppKind::Desktop) {
         return Ok(false);
     }
-    launcher::process_is_running(&profile.executable)
+    launcher::profile_is_running(&profile)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchResponse {
+    message: String,
+    tone: String,
+}
+
+#[tauri::command]
+fn get_system_proxy_status() -> launcher::SystemProxyStatus {
+    launcher::read_system_proxy_status()
 }
 
 #[tauri::command]
@@ -90,8 +107,9 @@ fn launch_app(
     profile: AppProfile,
     proxy_url: String,
     stop_existing: bool,
-) -> Result<(), String> {
-    let mut child = launcher::launch(&profile, &proxy_url, stop_existing)?;
+) -> Result<LaunchResponse, String> {
+    let outcome = launcher::launch(&profile, &proxy_url, stop_existing)?;
+    let mut child = outcome.child;
     let name = profile.name.clone();
 
     if let Some(stdout) = child.stdout.take() {
@@ -117,7 +135,10 @@ fn launch_app(
         );
     });
 
-    Ok(())
+    Ok(LaunchResponse {
+        message: outcome.message,
+        tone: outcome.tone.to_owned(),
+    })
 }
 
 fn stream_output<R: Read + Send + 'static>(
@@ -154,6 +175,19 @@ async fn probe_app(
     })
     .await
     .map_err(|error| format!("诊断任务异常：{error}"))?
+}
+
+#[tauri::command]
+async fn inspect_network(
+    profile: AppProfile,
+    proxy_url: String,
+    address: String,
+) -> Result<diagnostics::NetworkInspectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::inspect(&proxy_url, &address, &profile.probe_url)
+    })
+    .await
+    .map_err(|error| format!("网络检测任务异常：{error}"))?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -270,10 +304,13 @@ pub fn run() {
             load_settings,
             save_settings,
             detect_clash_port,
+            get_clash_status,
             detect_executable,
             is_app_running,
+            get_system_proxy_status,
             launch_app,
             probe_app,
+            inspect_network,
             commands_usage::get_usage_preferences,
             commands_usage::save_usage_preferences,
             commands_usage::get_usage_summary,

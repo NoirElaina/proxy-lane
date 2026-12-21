@@ -3,11 +3,14 @@ import {
   api,
   type AppKind,
   type AppProfile,
+  type ClashStatus,
+  type NetworkInspectResult,
   type RunningAppPolicy,
   type Settings,
+  type SystemProxyStatus,
 } from "@/lib/api";
 
-export type LogTone = "info" | "success" | "error";
+export type LogTone = "info" | "success" | "warning" | "error";
 
 export interface LogEntry {
   id: number;
@@ -25,11 +28,6 @@ export interface NewAppInput {
   electronArgs: boolean;
 }
 
-export interface ProbeState {
-  ok: boolean;
-  message: string;
-}
-
 const emptySettings: Settings = {
   proxyHost: "127.0.0.1",
   proxyPort: 7897,
@@ -45,15 +43,37 @@ export function useLauncher() {
   const logs = ref<LogEntry[]>([]);
   const allLogs = ref<LogEntry[]>([]);
   const loading = ref(true);
-  const busy = ref<"probe" | "launch" | "detect" | "save" | "port" | null>(null);
-  const probeState = ref<ProbeState | null>(null);
+  const busy = ref<"probe" | "launch" | "detect" | "save" | "port" | null>(
+    null,
+  );
   const pendingProfile = ref<AppProfile | null>(null);
+  const systemProxy = ref<SystemProxyStatus | null>(null);
+  const clashStatus = ref<ClashStatus | null>(null);
+  const selectedRunning = ref<boolean | null>(null);
+  const networkReport = ref<NetworkInspectResult | null>(null);
+  const lastInspectTime = ref<string | null>(null);
   let logId = 0;
+  let inspectSeq = 0;
 
-  const selected = computed(() => settings.value.apps[selectedIndex.value] ?? null);
+  const selected = computed(
+    () => settings.value.apps[selectedIndex.value] ?? null,
+  );
   const proxyUrl = computed(
     () => `http://${settings.value.proxyHost}:${settings.value.proxyPort}`,
   );
+  const proxyAddress = computed(
+    () => `${settings.value.proxyHost}:${settings.value.proxyPort}`,
+  );
+  const latestLog = computed(() => logs.value[logs.value.length - 1] ?? null);
+
+  function nowTimeStr() {
+    return new Date().toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  }
 
   function createLog(
     message: string,
@@ -62,12 +82,7 @@ export function useLauncher() {
   ): LogEntry {
     return {
       id: ++logId,
-      time: new Date().toLocaleTimeString("zh-CN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      }),
+      time: nowTimeStr(),
       message,
       tone,
       source,
@@ -101,6 +116,66 @@ export function useLauncher() {
     return error instanceof Error ? error.message : String(error);
   }
 
+  async function refreshRuntimeStatus() {
+    try {
+      const [sysProxy, clash] = await Promise.all([
+        api.getSystemProxyStatus(),
+        api.getClashStatus(),
+      ]);
+      systemProxy.value = sysProxy;
+      clashStatus.value = clash;
+    } catch {
+      // ignore if invoked outside Tauri
+    }
+
+    const profile = selected.value;
+    if (!profile || profile.kind !== "desktop" || !profile.executable.trim()) {
+      selectedRunning.value = null;
+      return;
+    }
+    try {
+      selectedRunning.value = await api.isAppRunning({ ...profile });
+    } catch {
+      selectedRunning.value = null;
+    }
+  }
+
+  async function inspectNetwork(silent = false) {
+    const profile = selected.value;
+    if (!profile) return;
+    const seq = ++inspectSeq;
+    busy.value = "probe";
+    if (!silent) addLog(`正在检测代理链路与出口 IP（${profile.name}）…`);
+    try {
+      await refreshRuntimeStatus();
+      const report = await api.inspectNetwork(
+        { ...profile },
+        proxyUrl.value,
+        proxyAddress.value,
+      );
+      if (seq !== inspectSeq) return;
+      networkReport.value = report;
+      lastInspectTime.value = nowTimeStr();
+      if (!silent) {
+        if (!report.proxyReachable) {
+          addLog(report.targetMessage, "error");
+        } else if (report.targetOk) {
+          const ipTag = report.ipInfo
+            ? ` · 出口 ${report.ipInfo.ip} (${report.ipInfo.countryCode ?? "?"})`
+            : "";
+          addLog(`${report.targetMessage}${ipTag}`, "success");
+        } else {
+          addLog(report.targetMessage, "warning");
+        }
+      }
+    } catch (error) {
+      if (seq !== inspectSeq) return;
+      addLog(`网络检测失败：${errorText(error)}`, "error");
+    } finally {
+      if (busy.value === "probe") busy.value = null;
+    }
+  }
+
   let listenersStarted = false;
 
   async function startListeners() {
@@ -118,6 +193,7 @@ export function useLauncher() {
           event.success ? "info" : "error",
           event.app,
         );
+        void refreshRuntimeStatus();
       });
     } catch (error) {
       addLog(`无法订阅进程日志：${errorText(error)}`, "error");
@@ -135,8 +211,9 @@ export function useLauncher() {
         selectedIndex.value,
         Math.max(settings.value.apps.length - 1, 0),
       );
-      addLog("配置已加载，代理仅注入目标进程。", "success");
       if (payload.warning) addLog(payload.warning, "error");
+      await refreshRuntimeStatus();
+      void inspectNetwork(true);
     } catch (error) {
       addLog(`无法读取配置：${errorText(error)}`, "error");
     } finally {
@@ -162,10 +239,11 @@ export function useLauncher() {
       const port = await api.detectClashPort();
       if (port) {
         settings.value.proxyPort = port;
-        addLog(`已读取 Clash 混合端口 ${port}。`, "success");
+        addLog(`已识别 Clash 混合端口 ${port}。`, "success");
         await save(false);
+        void inspectNetwork(true);
       } else {
-        addLog("没有找到 Clash Verge 端口配置，请手动填写。", "error");
+        addLog("未检测到 Clash Verge 端口配置，请手动填写。", "error");
       }
     } catch (error) {
       addLog(`读取端口失败：${errorText(error)}`, "error");
@@ -184,8 +262,9 @@ export function useLauncher() {
         profile.executable = path;
         addLog(`已定位 ${profile.name}。`, "success");
         await save(false);
+        await refreshRuntimeStatus();
       } else {
-        addLog(`未找到 ${profile.name}，请手动选择完整路径。`, "error");
+        addLog(`未找到 ${profile.name}，请手动填写完整路径。`, "error");
       }
     } catch (error) {
       addLog(`定位失败：${errorText(error)}`, "error");
@@ -194,35 +273,19 @@ export function useLauncher() {
     }
   }
 
-  async function probe() {
-    const profile = selected.value;
-    if (!profile) return;
-    busy.value = "probe";
-    probeState.value = null;
-    addLog(`正在检测 ${profile.name} 的代理链路…`);
-    try {
-      const message = await api.probeApp(
-        { ...profile },
-        proxyUrl.value,
-        `${settings.value.proxyHost}:${settings.value.proxyPort}`,
-      );
-      probeState.value = { ok: true, message };
-      addLog(message, "success");
-    } catch (error) {
-      const message = errorText(error);
-      probeState.value = { ok: false, message };
-      addLog(message, "error");
-    } finally {
-      busy.value = null;
-    }
-  }
-
   async function performLaunch(profile: AppProfile, stopExisting: boolean) {
     busy.value = "launch";
     try {
-      await api.launchApp({ ...profile }, proxyUrl.value, stopExisting);
-      addLog(`${profile.name} 已启动，代理仅作用于该进程。`, "success");
+      const result = await api.launchApp(
+        { ...profile },
+        proxyUrl.value,
+        stopExisting,
+      );
+      addLog(result.message, result.tone, profile.name);
       await save(false);
+      setTimeout(() => {
+        void refreshRuntimeStatus();
+      }, 600);
     } catch (error) {
       addLog(`${profile.name}：${errorText(error)}`, "error");
     } finally {
@@ -233,9 +296,14 @@ export function useLauncher() {
   async function launchSelected() {
     const profile = selected.value;
     if (!profile) return;
+    if (!profile.executable.trim()) {
+      addLog(`请先定位或填写 ${profile.name} 的可执行文件路径。`, "error");
+      return;
+    }
     busy.value = "launch";
     try {
       const running = await api.isAppRunning({ ...profile });
+      selectedRunning.value = profile.kind === "desktop" ? running : null;
       if (!running) {
         await performLaunch(profile, false);
         return;
@@ -246,7 +314,7 @@ export function useLauncher() {
         return;
       }
       if (settings.value.runningAppPolicy === "ignore") {
-        addLog(`${profile.name} 已在运行，当前策略为仅提示。`, "error");
+        addLog(`${profile.name} 已在运行，当前策略为仅提示。`, "warning");
         return;
       }
       pendingProfile.value = { ...profile };
@@ -281,13 +349,14 @@ export function useLauncher() {
       name: input.name.trim(),
       kind: input.kind,
       executable: input.executable.trim(),
-      electronArgs: input.electronArgs,
+      electronArgs: input.kind === "desktop" ? input.electronArgs : false,
       probeUrl: input.probeUrl.trim(),
       custom: true,
     });
     selectedIndex.value = settings.value.apps.length - 1;
     addLog(`已添加 ${input.name.trim()}。`, "success");
     await save(false);
+    void inspectNetwork(true);
   }
 
   async function removeSelected() {
@@ -297,6 +366,7 @@ export function useLauncher() {
     selectedIndex.value = Math.max(0, selectedIndex.value - 1);
     addLog(`已移除 ${profile.name}。`);
     await save(false);
+    await refreshRuntimeStatus();
   }
 
   function setPolicy(policy: RunningAppPolicy) {
@@ -318,12 +388,9 @@ export function useLauncher() {
     allLogs.value = [];
   }
 
-  watch(
-    () => [settings.value.proxyHost, settings.value.proxyPort],
-    () => {
-      probeState.value = null;
-    },
-  );
+  watch(selectedIndex, () => {
+    void inspectNetwork(true);
+  });
 
   return {
     settings,
@@ -332,16 +399,22 @@ export function useLauncher() {
     configPath,
     logs,
     allLogs,
+    latestLog,
     loading,
     busy,
-    probeState,
     pendingProfile,
+    systemProxy,
+    clashStatus,
+    selectedRunning,
+    networkReport,
+    lastInspectTime,
     proxyUrl,
+    proxyAddress,
     init,
     save,
     detectPort,
     detectExecutable,
-    probe,
+    inspectNetwork,
     launchSelected,
     confirmRunningLaunch,
     cancelRunningLaunch,
@@ -351,6 +424,7 @@ export function useLauncher() {
     setCloseToTray,
     clearLogs,
     clearAllLogs,
+    refreshRuntimeStatus,
     addLog,
   };
 }

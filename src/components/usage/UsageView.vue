@@ -254,7 +254,7 @@ onMounted(() => {
 
 <template>
   <div class="flex h-full flex-col overflow-hidden">
-    <header class="flex h-14 shrink-0 items-center justify-between border-b px-6">
+    <header class="flex h-16 shrink-0 items-center justify-between border-b bg-card/85 px-6 backdrop-blur-sm">
       <div class="flex items-center gap-3">
         <h1 class="text-base font-semibold tracking-tight">用量统计</h1>
         <Badge

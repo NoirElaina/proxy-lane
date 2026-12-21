@@ -123,6 +123,33 @@ fn builtin_apps() -> Vec<AppProfile> {
             custom: false,
         },
         AppProfile {
+            id: "gemini".into(),
+            name: "Gemini".into(),
+            kind: AppKind::Desktop,
+            executable: detect_gemini().unwrap_or_default(),
+            electron_args: false,
+            probe_url: "https://gemini.google.com/app".into(),
+            custom: false,
+        },
+        AppProfile {
+            id: "claude-desktop".into(),
+            name: "Claude".into(),
+            kind: AppKind::Desktop,
+            executable: detect_claude_desktop().unwrap_or_default(),
+            electron_args: true,
+            probe_url: "https://claude.ai/".into(),
+            custom: false,
+        },
+        AppProfile {
+            id: "chatgpt".into(),
+            name: "ChatGPT".into(),
+            kind: AppKind::Desktop,
+            executable: detect_chatgpt_desktop().unwrap_or_default(),
+            electron_args: true,
+            probe_url: "https://chatgpt.com/".into(),
+            custom: false,
+        },
+        AppProfile {
             id: "codex".into(),
             name: "Codex CLI".into(),
             kind: AppKind::Cli,
@@ -143,25 +170,92 @@ fn builtin_apps() -> Vec<AppProfile> {
     ]
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClashStatus {
+    pub detected: bool,
+    pub mixed_port: Option<u16>,
+    pub mode: Option<String>,
+    pub system_proxy: Option<bool>,
+    pub tun_mode: Option<bool>,
+    pub core: Option<String>,
+}
+
+pub fn read_clash_status() -> ClashStatus {
+    let Some(dir) = dirs::config_dir()
+        .map(|base| base.join("io.github.clash-verge-rev.clash-verge-rev"))
+    else {
+        return ClashStatus::default();
+    };
+    let verge_path = dir.join("verge.yaml");
+    let config_path = dir.join("config.yaml");
+    let verge_text = fs::read_to_string(&verge_path).ok();
+    let config_text = fs::read_to_string(&config_path).ok();
+    if verge_text.is_none() && config_text.is_none() {
+        return ClashStatus::default();
+    }
+
+    let mixed_port = verge_text
+        .as_deref()
+        .and_then(parse_clash_port)
+        .or_else(|| config_text.as_deref().and_then(|t| parse_yaml_u16(t, "mixed-port:")));
+    let system_proxy = verge_text
+        .as_deref()
+        .and_then(|t| parse_yaml_bool(t, "enable_system_proxy:"));
+    let tun_mode = verge_text
+        .as_deref()
+        .and_then(|t| parse_yaml_bool(t, "enable_tun_mode:"));
+    let core = verge_text
+        .as_deref()
+        .and_then(|t| parse_yaml_str(t, "clash_core:"));
+    let mode = config_text
+        .as_deref()
+        .and_then(|t| parse_yaml_str(t, "mode:"));
+
+    ClashStatus {
+        detected: true,
+        mixed_port,
+        mode,
+        system_proxy,
+        tun_mode,
+        core,
+    }
+}
+
 pub fn detect_clash_port() -> Option<u16> {
-    let path = dirs::config_dir()?
-        .join("io.github.clash-verge-rev.clash-verge-rev")
-        .join("verge.yaml");
-    let text = fs::read_to_string(path).ok()?;
-    parse_clash_port(&text)
+    read_clash_status().mixed_port
+}
+
+fn parse_yaml_str(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let trimmed = line.trim();
+        let value = trimmed.strip_prefix(key)?.trim().trim_matches(['"', '\'']);
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+fn parse_yaml_bool(text: &str, key: &str) -> Option<bool> {
+    match parse_yaml_str(text, key)?.to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_yaml_u16(text: &str, key: &str) -> Option<u16> {
+    parse_yaml_str(text, key)?.parse::<u16>().ok()
 }
 
 fn parse_clash_port(text: &str) -> Option<u16> {
-    text.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("verge_mixed_port:")
-            .and_then(|value| value.trim().parse::<u16>().ok())
-    })
+    parse_yaml_u16(text, "verge_mixed_port:")
 }
 
 pub fn redetect_executable(profile: &AppProfile) -> Option<String> {
     match profile.id.as_str() {
         "antigravity" => detect_antigravity(),
+        "gemini" => detect_gemini(),
+        "claude-desktop" => detect_claude_desktop(),
+        "chatgpt" => detect_chatgpt_desktop(),
         "codex" => detect_npm_command("codex"),
         "claude" => detect_npm_command("claude"),
         _ if !profile.executable.trim().is_empty() => find_on_path(profile.executable.trim()),
@@ -180,6 +274,46 @@ fn detect_antigravity() -> Option<String> {
         .find(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .or_else(|| find_on_path("Antigravity.exe"))
+}
+
+fn detect_gemini() -> Option<String> {
+    let local = dirs::data_local_dir()?;
+    let candidates = [
+        local.join("Google/Gemini/Gemini.exe"),
+        local.join("Programs/Gemini/Gemini.exe"),
+    ];
+    candidates
+        .iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| find_on_path("Gemini.exe"))
+}
+
+fn detect_claude_desktop() -> Option<String> {
+    let local = dirs::data_local_dir()?;
+    let candidates = [
+        local.join("Microsoft/WindowsApps/claude-desktop.exe"),
+        local.join("AnthropicClaude/claude.exe"),
+        local.join("Programs/Claude/Claude.exe"),
+    ];
+    candidates
+        .iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| find_on_path("claude-desktop.exe"))
+}
+
+fn detect_chatgpt_desktop() -> Option<String> {
+    let local = dirs::data_local_dir()?;
+    let candidates = [
+        local.join("Microsoft/WindowsApps/chatgpt-desktop.exe"),
+        local.join("Programs/ChatGPT/ChatGPT.exe"),
+    ];
+    candidates
+        .iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| find_on_path("chatgpt-desktop.exe"))
 }
 
 fn detect_npm_command(name: &str) -> Option<String> {
@@ -223,5 +357,17 @@ mod tests {
                 .unwrap();
         assert_eq!(settings.running_app_policy, RunningAppPolicy::Ask);
         assert!(settings.close_to_tray);
+    }
+
+    #[test]
+    fn builtin_gemini_disables_electron_args() {
+        let apps = builtin_apps();
+        let gemini = apps
+            .iter()
+            .find(|app| app.id == "gemini")
+            .expect("gemini builtin profile missing");
+        assert_eq!(gemini.kind, AppKind::Desktop);
+        assert!(!gemini.electron_args);
+        assert_eq!(gemini.probe_url, "https://gemini.google.com/app");
     }
 }
