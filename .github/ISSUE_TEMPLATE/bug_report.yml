@@ -1,0 +1,36 @@
+name: Bug Report
+description: 反馈程序缺陷、代理启动异常或界面显示问题
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述你遇到的问题以及预期行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ProxyLane 并选择应用 ...
+        2. 配置代理地址 ...
+        3. 点击「启动」或「刷新检测」后出现 ...
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: 例如 Windows 11 24H2 / ProxyLane v0.1.0 / Clash Verge Rev v2.x
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 运行日志或截图（可选）
+      description: 请先去除个人代理地址、真实 IP 或敏感信息后再粘贴。

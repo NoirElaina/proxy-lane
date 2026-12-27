@@ -1,0 +1,19 @@
+name: Feature Request
+description: 建议新增支持的应用、网络诊断项或功能改进
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 使用场景与需求背景
+      description: 说明你想解决什么问题，或希望新增支持哪个桌面应用 / CLI 工具。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 简述你期望的交互方式或技术实现思路（如有）。
+    validations:
+      required: true

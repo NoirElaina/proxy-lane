@@ -1,8 +1,11 @@
 [package]
 name = "proxy-lane"
 version = "0.1.0"
-description = "Process-scoped proxy launcher for desktop apps and CLI tools"
-authors = ["Yileina"]
+description = "Process-scoped proxy launcher and local AI usage analytics console for desktop apps and CLI tools"
+authors = ["NoirElaina"]
+license = "MIT"
+repository = "https://github.com/NoirElaina/proxy-lane"
+homepage = "https://github.com/NoirElaina/proxy-lane"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

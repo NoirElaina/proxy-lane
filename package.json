@@ -2,6 +2,25 @@
   "name": "proxy-lane",
   "private": true,
   "version": "0.1.0",
+  "description": "Process-scoped proxy launcher and local AI usage analytics console for desktop apps and CLI tools",
+  "license": "MIT",
+  "homepage": "https://github.com/NoirElaina/proxy-lane#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NoirElaina/proxy-lane.git"
+  },
+  "bugs": {
+    "url": "https://github.com/NoirElaina/proxy-lane/issues"
+  },
+  "keywords": [
+    "tauri",
+    "vue",
+    "rust",
+    "proxy",
+    "launcher",
+    "clash",
+    "ai-usage"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",
